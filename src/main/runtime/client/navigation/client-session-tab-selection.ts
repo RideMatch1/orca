@@ -7,6 +7,7 @@ import type {
   PersistedMobileClientTabSelection,
   PersistedMobileClientTabSelections
 } from '../../../../shared/orca-profiles/persisted-state-types'
+import { worktreeIdsEqual } from '../../../../shared/worktree/id'
 import {
   forgetClosedClientSessionTabsByWorktree,
   projectWithoutClosedClientSessionTabs
@@ -21,9 +22,15 @@ import {
   topLevelTabId
 } from './client-session-tab-selection-projection'
 
+type PersistListener = (
+  state: PersistedMobileClientTabSelections,
+  opts: { durable: boolean }
+) => void
+
 export class ClientSessionTabSelectionStore {
   private statesByClient = new Map<string, Map<string, StoredClientSessionTabSelection>>()
-  private persistListener: ((state: PersistedMobileClientTabSelections) => void) | null = null
+  private persistListener: PersistListener | null = null
+  private writes = 0
 
   // Persist across host restart so phones do not snap back to the first tab.
   hydrate(persisted: PersistedMobileClientTabSelections): void {
@@ -43,7 +50,7 @@ export class ClientSessionTabSelectionStore {
     }
   }
 
-  setPersistListener(listener: (state: PersistedMobileClientTabSelections) => void): void {
+  setPersistListener(listener: PersistListener): void {
     this.persistListener = listener
   }
 
@@ -64,10 +71,8 @@ export class ClientSessionTabSelectionStore {
     return persisted
   }
 
-  private writes = 0
-
-  private persistNow(): void {
-    this.persistListener?.(this.serialize())
+  private persistNow(durable = false): void {
+    this.persistListener?.(this.serialize(), { durable })
   }
 
   private getStatesByWorktree(
@@ -139,7 +144,8 @@ export class ClientSessionTabSelectionStore {
         : state.topologyBeforeClose
     })
     if (exposes) {
-      this.persistNow()
+      // Written now, not after the debounce: after a crash the guard must still know it was shown.
+      this.persistNow(true)
     }
     return {
       ...projected.snapshot,
@@ -259,14 +265,18 @@ export class ClientSessionTabSelectionStore {
   /** The host published this tab again (a chat keeps its id), so no client may keep hiding it. */
   reopenForAllClients(worktreeId: string, tabId: string): void {
     for (const statesByWorktree of this.statesByClient.values()) {
-      const state = statesByWorktree.get(worktreeId)
-      if (!state?.closedTabIds.has(tabId)) {
-        continue
+      for (const [key, state] of statesByWorktree) {
+        if (
+          (key !== worktreeId && !worktreeIdsEqual(key, worktreeId)) ||
+          !state.closedTabIds.has(tabId)
+        ) {
+          continue
+        }
+        const closedTabIds = new Set(state.closedTabIds)
+        closedTabIds.delete(tabId)
+        this.recordWrite()
+        statesByWorktree.set(key, { ...state, revision: state.revision + 1, closedTabIds })
       }
-      const closedTabIds = new Set(state.closedTabIds)
-      closedTabIds.delete(tabId)
-      this.recordWrite()
-      statesByWorktree.set(worktreeId, { ...state, revision: state.revision + 1, closedTabIds })
     }
   }
 
