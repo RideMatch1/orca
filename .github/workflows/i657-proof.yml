@@ -31,6 +31,9 @@ jobs:
       - name: Build CLI
         run: pnpm run build:cli
 
+      - name: Ensure Electron runtime
+        run: pnpm run ensure:electron-runtime
+
       - name: Run proof spec (visible window, isolated profile and home)
         env:
           ORCA_E2E_FORCE_HEADFUL: '1'

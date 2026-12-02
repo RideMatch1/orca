@@ -35,7 +35,7 @@ async function cli(userDataDir: string, args: string[]) {
   }
 }
 
-test('agent close hides the finished bot chat and keeps Home', async ({
+test('agent close hides the finished bot chat and keeps Home @headful', async ({
   orcaPage,
   electronApp
 }) => {
