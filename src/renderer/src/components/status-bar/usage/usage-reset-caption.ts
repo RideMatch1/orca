@@ -11,7 +11,9 @@ const RESET_UNIT_FORMATS: Record<'minute' | 'hour' | 'day', Intl.NumberFormatOpt
 }
 
 export function validResetAt(resetsAt: number | null | undefined): number | null {
-  return resetsAt != null && Number.isFinite(new Date(resetsAt).getTime()) ? resetsAt : null
+  return resetsAt != null && resetsAt > 0 && Number.isFinite(new Date(resetsAt).getTime())
+    ? resetsAt
+    : null
 }
 
 /** Locale-aware "3h 35m"; null when the reset is unknown or already passed. */

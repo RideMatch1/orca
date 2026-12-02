@@ -84,9 +84,9 @@ export function buildUsageFormatValues(
     const candidate = pick(p)
     const window = minutes === null || candidate?.windowMinutes === minutes ? candidate : null
     values[key] = window ? percent(window, options.display) : ''
-    values[`${key}.reset`] =
-      window?.resetsAt != null ? formatResetDuration(window.resetsAt - options.now) : ''
-    values[`${key}.resetAt`] = window?.resetsAt != null ? resetClock(window.resetsAt, options) : ''
+    const resetsAt = window?.resetsAt != null && window.resetsAt > 0 ? window.resetsAt : null
+    values[`${key}.reset`] = resetsAt !== null ? formatResetDuration(resetsAt - options.now) : ''
+    values[`${key}.resetAt`] = resetsAt !== null ? resetClock(resetsAt, options) : ''
   }
   values.buckets = (p.buckets ?? [])
     .map((bucket) => `${bucket.name} ${percent(bucket, options.display)}`)
