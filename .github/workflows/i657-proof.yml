@@ -1,0 +1,49 @@
+name: i657-proof
+
+# Fork-only proof harness for `orca agent close` (Fabrik#360). Not for upstream.
+on:
+  workflow_dispatch:
+  push:
+    branches: [i657-agent-close]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+          persist-native-cache: 'false'
+          cache-electron-package: 'true'
+
+      - name: Build E2E outputs
+        env:
+          VITE_EXPOSE_STORE: 'true'
+          ORCA_CI_MAIN_SOURCEMAPS: '0'
+        run: pnpm run build:electron-vite:parallel --mode e2e
+
+      - name: Build CLI
+        run: pnpm run build:cli
+
+      - name: Run proof spec (visible window, isolated profile and home)
+        env:
+          ORCA_E2E_FORCE_HEADFUL: '1'
+          SKIP_BUILD: '1'
+          CI: 'true'
+        run: npx playwright test --config tests/playwright.config.ts --project=electron-headful tests/e2e/i657-agent-close-proof.spec.ts --reporter=list
+
+      - name: Upload proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: i657-agent-close-proof
+          path: |
+            i657-proof-out/
+            test-results/
+          if-no-files-found: warn
