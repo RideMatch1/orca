@@ -21,7 +21,7 @@ export function formatRateLimitWindowChipLabel(
   window: { windowMinutes: number; resetsAt: number | null },
   now: number = Date.now()
 ): string {
-  if (window.resetsAt != null) {
+  if (window.resetsAt != null && window.resetsAt > 0) {
     return formatResetDuration(window.resetsAt - now)
   }
   return formatWindowLabel(window.windowMinutes)

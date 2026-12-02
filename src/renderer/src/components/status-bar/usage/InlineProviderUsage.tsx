@@ -93,7 +93,9 @@ export function InlineUsageBars({
     >
       {usageWindows.map((window) => {
         const resetsAt =
-          window.resetsAt != null && Number.isFinite(new Date(window.resetsAt).getTime())
+          window.resetsAt != null &&
+          window.resetsAt > 0 &&
+          Number.isFinite(new Date(window.resetsAt).getTime())
             ? window.resetsAt
             : null
         const resetDuration =

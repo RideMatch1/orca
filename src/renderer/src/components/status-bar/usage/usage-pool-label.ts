@@ -57,7 +57,11 @@ export function formatPoolWindowLabel(
 ): string {
   const label = formatShortPoolWindowName(bucket, t)
   // Show the reset once the pool turns yellow, by consumption whatever the % display.
-  if (clampUsedPercent(bucket.usedPercent) >= USAGE_WARNING_PERCENT && bucket.resetsAt != null) {
+  if (
+    clampUsedPercent(bucket.usedPercent) >= USAGE_WARNING_PERCENT &&
+    bucket.resetsAt != null &&
+    bucket.resetsAt > 0
+  ) {
     const countdown = formatRateLimitWindowChipLabel(bucket, now)
     return label ? `${label} (${countdown})` : countdown
   }
