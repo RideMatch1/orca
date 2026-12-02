@@ -123,6 +123,10 @@ test('agent close hides the finished bot chat and keeps Home @headful', async ({
         active: el.getAttribute('data-active')
       }))
     )
+  await orcaPage
+    .getByRole('button', { name: 'Later' })
+    .click({ timeout: 3_000 })
+    .catch(() => {})
   writeFileSync(path.join(OUT, 'tabs-setup.json'), JSON.stringify(await tabs(), null, 2))
 
   // --older-than takes minutes at the least; poll the probe until the finished chat qualifies (idle sweep released it).
