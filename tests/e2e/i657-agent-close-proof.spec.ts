@@ -39,7 +39,7 @@ test('agent close hides the finished bot chat and keeps Home @headful', async ({
   orcaPage,
   electronApp
 }) => {
-  test.setTimeout(420_000)
+  test.setTimeout(900_000)
   mkdirSync(OUT, { recursive: true })
   const userDataDir = await electronApp.evaluate(({ app }) => app.getPath('userData'))
   await waitForSessionReady(orcaPage)
@@ -50,6 +50,10 @@ test('agent close hides the finished bot chat and keeps Home @headful', async ({
   const stubDir = path.join(os.tmpdir(), `i657-stub-${Date.now()}`)
   const { command } = writeClaudeStub(stubDir, process.cwd())
   await pointClaudeAtStub(orcaPage, command)
+  // The idle sweep (every 5 min) stops a finished chat's provider after this window; until then it is provider_running.
+  await orcaPage.evaluate(() =>
+    window.__store.getState().updateSettings({ nativeChatIdleStopMinutes: 0.5 })
+  )
 
   const made = await orcaPage.evaluate(async () => {
     const created = await window.api.runtime.call({
@@ -121,19 +125,27 @@ test('agent close hides the finished bot chat and keeps Home @headful', async ({
     )
   writeFileSync(path.join(OUT, 'tabs-setup.json'), JSON.stringify(await tabs(), null, 2))
 
-  // --older-than takes minutes at the least; let the finished chat age past 1m.
-  await orcaPage.waitForTimeout(70_000)
-
-  const probe = await cli(userDataDir, [
-    'agent',
-    'close',
-    '--state',
-    'done',
-    '--older-than',
-    '1m',
-    '--probe',
-    '--json'
-  ])
+  // --older-than takes minutes at the least; poll the probe until the finished chat qualifies (idle sweep released it).
+  let probe = ''
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    await orcaPage.waitForTimeout(20_000)
+    probe = await cli(userDataDir, [
+      'agent',
+      'close',
+      '--state',
+      'done',
+      '--older-than',
+      '1m',
+      '--probe',
+      '--json'
+    ])
+    writeFileSync(path.join(OUT, `probe-poll-${String(attempt).padStart(2, '0')}.json`), probe)
+    try {
+      if (JSON.parse(probe).candidates >= 1) {
+        break
+      }
+    } catch {}
+  }
   writeFileSync(path.join(OUT, 'probe-before.json'), probe)
   writeFileSync(path.join(OUT, 'tabs-before.json'), JSON.stringify(await tabs(), null, 2))
   await orcaPage.screenshot({ path: path.join(OUT, 'before.png') })
