@@ -1,7 +1,11 @@
+import type { ChatCloseSkipReason } from '../../../../shared/agent-conversations/agent-chat-close-result'
+import { savedSessionId } from '../../agent-session/lifecycle/saved-structured-agent-session-restoration'
+import { worktreeIdsEqual } from '../../../../shared/worktree/id'
 import { OrcaRuntimeWithCloseMobileSessionTab } from '../../session-lifecycle/close/close-mobile-session-tab'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { RuntimeMobileSessionTabsSnapshot } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
+import { resolveLocalStructuredSessionSnapshotKey } from '../restoration/mobile-session-structured-alias-merge'
 import { retireStructuredAgentSessionTabFrom } from './structured-agent-session-tab-retirement'
 import { chatTabChangesMatchingIndex } from './structured-agent-session-tab-index-seed'
 import { chatTabId, type ChatTabChange } from './agent-session-tab-layout'
@@ -64,7 +68,7 @@ export abstract class OrcaRuntimeWithStructuredSessionTabProjection extends Orca
     let retired = false
     for (const [worktreeId, snapshot] of this.mobileSessionTabsByWorktree) {
       if (
-        (expectedWorktreeId && expectedWorktreeId !== worktreeId) ||
+        (expectedWorktreeId && !worktreeIdsEqual(expectedWorktreeId, worktreeId)) ||
         this.workspaceSessions.tryGetHostId(worktreeId) !== LOCAL_EXECUTION_HOST_ID
       ) {
         continue
@@ -77,6 +81,88 @@ export abstract class OrcaRuntimeWithStructuredSessionTabProjection extends Orca
       retired = true
     }
     return retired
+  }
+
+  // Without a pairing registry no phone can have been shown anything.
+  private unrecordedPhoneExposure: () => boolean = () => false
+
+  /** A phone paired on an older host was shown workspaces nobody recorded; unknown counts as shown. */
+  setUnrecordedPhoneExposureSource(source: () => boolean): void {
+    this.unrecordedPhoneExposure = source
+  }
+
+  readChatCloseProtection(
+    sessionId: string,
+    worktreeId: string,
+    ids: ReadonlySet<string>
+  ): ChatCloseSkipReason | null {
+    const snapshot = this.mobileSessionTabsByWorktree.get(worktreeId)
+    const session = this.getWorkspaceSessionForWorktree(worktreeId)
+    const raw =
+      snapshot?.tabs.filter((row) => row.type === 'agent-session' && row.sessionId === sessionId) ??
+      []
+    const saved =
+      session?.unifiedTabs?.[worktreeId]?.filter((tab) => savedSessionId(tab) === sessionId) ?? []
+    for (const [otherWorktree, otherSnapshot] of this.mobileSessionTabsByWorktree) {
+      if (
+        otherSnapshot.tabs.some(
+          (tab) =>
+            tab.type === 'agent-session' &&
+            (ids.has(tab.id) || tab.sessionId === sessionId) &&
+            (otherWorktree !== worktreeId || tab.sessionId !== sessionId)
+        )
+      ) {
+        return 'ambiguous_pane'
+      }
+    }
+    if (raw.length > 1 || saved.length > 1 || [...raw, ...saved].some((tab) => !ids.has(tab.id))) {
+      return 'ambiguous_pane'
+    }
+    if (!(raw.length || saved.length)) {
+      return 'unverified'
+    }
+    if ([...raw, ...saved].some((tab) => tab.isPinned)) {
+      return 'pinned'
+    }
+    // A phone keeps its drafts on the phone, where no host probe reaches them, so its history here is no coverage.
+    if (
+      this.unrecordedPhoneExposure() ||
+      this.clientSessionTabSelections.hasClientSelection(worktreeId)
+    ) {
+      return 'paired_client'
+    }
+    // A recorded focus is a user claim, and the only main-side trace of a composer draft the renderer has not saved.
+    if (saved.some((tab) => tab.lastFocusedAt !== undefined)) {
+      return 'focused'
+    }
+    const activeWorktree = session?.activeWorkspaceKey ?? session?.activeWorktreeId
+    if (
+      this.clientSessionTabSelections.hasSelectedTab(worktreeId, ids) ||
+      ((!activeWorktree || worktreeIdsEqual(activeWorktree, worktreeId)) &&
+        (raw.some((tab) => tab.isActive) ||
+          ids.has(snapshot?.activeTabId ?? '') ||
+          ids.has(session?.activeTabId ?? '') ||
+          (snapshot?.tabGroups ?? []).some((group) => ids.has(group.activeTabId ?? '')) ||
+          (session?.tabGroups?.[worktreeId] ?? []).some((group) =>
+            ids.has(group.activeTabId ?? '')
+          )))
+    ) {
+      return 'focused'
+    }
+    return null
+  }
+
+  /**
+   * Moves whenever something that protects a chat changes after a look, even if it changes back:
+   * any client selection, a recorded focus, or a pin. A close commits only against the value it looked at.
+   */
+  readChatCloseRevision(sessionId: string, worktreeId: string): string {
+    const saved =
+      this.getWorkspaceSessionForWorktree(worktreeId)?.unifiedTabs?.[worktreeId]?.filter(
+        (tab) => savedSessionId(tab) === sessionId
+      ) ?? []
+    const focusedAt = Math.max(0, ...saved.map((tab) => tab.lastFocusedAt ?? 0))
+    return `${this.clientSessionTabSelections.revision()}:${focusedAt}:${saved.some((tab) => tab.isPinned)}`
   }
 
   private readonly localStructuredTabs = new WeakMap<
@@ -103,7 +189,12 @@ export abstract class OrcaRuntimeWithStructuredSessionTabProjection extends Orca
     ) {
       throw new Error('Chat presentation scope is unavailable')
     }
-    const snapshot = this.mobileSessionTabsByWorktree.get(record.location.workspaceId)
+    const snapshotWorktreeId = resolveLocalStructuredSessionSnapshotKey(
+      this.mobileSessionTabsByWorktree,
+      (id) => this.workspaceSessions.tryGetHostId(id),
+      record.location.workspaceId
+    )
+    const snapshot = this.mobileSessionTabsByWorktree.get(snapshotWorktreeId)
     if (!snapshot) {
       return null
     }
@@ -117,6 +208,6 @@ export abstract class OrcaRuntimeWithStructuredSessionTabProjection extends Orca
       this.localStructuredTabs.set(snapshot, ids)
     }
     const tabId = ids.get(sessionId)
-    return tabId ? { worktreeId: record.location.workspaceId, tabId } : null
+    return tabId ? { worktreeId: snapshotWorktreeId, tabId } : null
   }
 }
